@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RPS — Battle</title>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700&family=Poppins:wght@300;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <header class="header">
+      <div class="h1"><span class="badge">RPS</span> Battle</div>
+      <div class="controls">
+        <div class="difficulty-pill">
+          <label for="mode">Mode</label>
+          <select id="mode" aria-label="Difficulty">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+        </div>
+        <button id="reset" class="action lockable">Reset</button>
+      </div>
+    </header>
+
+    <canvas id="vfx" class="canvas" aria-hidden="true"></canvas>
+
+    <main class="board" role="main">
+      <section class="panel" id="cpuPanel">
+        <h2>CPU</h2>
+        <div class="hp-wrap">
+          <div class="hp-label"><span>HP</span><strong id="cpuHPnum">100</strong>/100</div>
+          <div class="hp-outer" id="cpuOuter">
+            <div id="cpuHPbar" class="hp-fill"></div>
+            <div class="hp-notch"></div>
+          </div>
+        </div>
+        <div id="cpuStatus" class="status-text">Status: Normal</div>
+        <div id="cpuSpec" class="specs"></div>
+      </section>
+
+      <section class="center" id="centerPanel" aria-live="polite">
+        <div id="title" class="title-center">Choose your move!</div>
+        <div id="result" class="result">Ready</div>
+
+        <div class="choices" role="group" aria-label="Moves">
+          <button class="action lockable move" id="rock" data-m="r"><span class="icon">🪨</span> Rock</button>
+          <button class="action lockable move" id="paper" data-m="p"><span class="icon">📄</span> Paper</button>
+          <button class="action lockable move" id="scissors" data-m="s"><span class="icon">✂️</span> Scissors</button>
+        </div>
+
+        <div class="specs" id="specsHost"></div>
+
+        <div class="streak-wrap">🔥 <span id="streakNum">0</span></div>
+        <div id="roundLog" class="log" aria-live="polite"></div>
+      </section>
+
+      <section class="panel" id="playerPanel">
+        <h2>PLAYER</h2>
+        <div class="hp-wrap">
+          <div class="hp-label"><span>HP</span><strong id="playerHPnum">100</strong>/100</div>
+          <div class="hp-outer" id="playerOuter">
+            <div id="playerHPbar" class="hp-fill"></div>
+            <div class="hp-notch"></div>
+          </div>
+        </div>
+        <div id="playerStatus" class="status-text">Status: Ready</div>
+        <div id="playerSpec" class="specs"></div>
+      </section>
+    </main>
+
+    <footer class="footerRow">
+      <div class="small">You VS AI</div>
+    </footer>
+  </div>
+
+  <div id="endBox"><div id="endText"></div></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
