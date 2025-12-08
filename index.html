@@ -4,17 +4,28 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>RPS — Battle</title>
+
+  <!-- Fonts -->
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700&family=Poppins:wght@300;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+
+  <!-- Libraries (LOAD BEFORE app.js) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.3/howler.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/8.0.0/pixi.min.js"></script>
+
 </head>
+
 <body>
   <div class="wrap" id="wrap">
     <header class="header">
       <div class="h1"><span class="badge">RPS</span> Battle</div>
+
       <div class="controls">
         <div class="difficulty-pill">
           <label for="mode">Mode</label>
-          <select id="mode" aria-label="Difficulty">
+          <select id="mode">
             <option value="easy">Easy</option>
             <option value="normal" selected>Normal</option>
             <option value="hard">Hard</option>
@@ -24,14 +35,14 @@
       </div>
     </header>
 
-    <canvas id="vfx" class="canvas" aria-hidden="true"></canvas>
+    <canvas id="vfx" class="canvas"></canvas>
 
-    <main class="board" role="main">
+    <main class="board">
       <section class="panel" id="cpuPanel">
         <h2>CPU</h2>
         <div class="hp-wrap">
           <div class="hp-label"><span>HP</span><strong id="cpuHPnum">100</strong>/100</div>
-          <div class="hp-outer" id="cpuOuter">
+          <div class="hp-outer">
             <div id="cpuHPbar" class="hp-fill"></div>
             <div class="hp-notch"></div>
           </div>
@@ -40,27 +51,27 @@
         <div id="cpuSpec" class="specs"></div>
       </section>
 
-      <section class="center" id="centerPanel" aria-live="polite">
+      <section class="center" id="centerPanel">
         <div id="title" class="title-center">Choose your move!</div>
         <div id="result" class="result">Ready</div>
 
-        <div class="choices" role="group" aria-label="Moves">
-          <button class="action lockable move" id="rock" data-m="r"><span class="icon">🪨</span> Rock</button>
-          <button class="action lockable move" id="paper" data-m="p"><span class="icon">📄</span> Paper</button>
-          <button class="action lockable move" id="scissors" data-m="s"><span class="icon">✂️</span> Scissors</button>
+        <div class="choices">
+          <button class="action lockable move" data-m="r">🪨 Rock</button>
+          <button class="action lockable move" data-m="p">📄 Paper</button>
+          <button class="action lockable move" data-m="s">✂️ Scissors</button>
         </div>
 
         <div class="specs" id="specsHost"></div>
 
         <div class="streak-wrap">🔥 <span id="streakNum">0</span></div>
-        <div id="roundLog" class="log" aria-live="polite"></div>
+        <div id="roundLog" class="log"></div>
       </section>
 
       <section class="panel" id="playerPanel">
         <h2>PLAYER</h2>
         <div class="hp-wrap">
           <div class="hp-label"><span>HP</span><strong id="playerHPnum">100</strong>/100</div>
-          <div class="hp-outer" id="playerOuter">
+          <div class="hp-outer">
             <div id="playerHPbar" class="hp-fill"></div>
             <div class="hp-notch"></div>
           </div>
@@ -77,6 +88,6 @@
 
   <div id="endBox"><div id="endText"></div></div>
 
-  <script src="app.js" defer></script>
+  <script src="app.js"></script>
 </body>
 </html>

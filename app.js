@@ -1,12 +1,7 @@
-
-/* app.js - Combined Original + Peak AI + Optimized (Synth Clean, VFX Lite, responsive)
-   This file merges original working logic with AI improvements, safer input handling,
-   VFX enhanced-lite, and clean SFX (synth clean).
-*/
 "use strict";
 
 /* -------------------------
-   Elements
+   Elements (DOM)
 --------------------------*/
 const el = {
   wrap: document.getElementById('wrap'),
@@ -25,12 +20,39 @@ const el = {
   vfxCanvas: document.getElementById('vfx'),
   endBox: document.getElementById('endBox'),
   endText: document.getElementById('endText'),
-  ultFill: null, // placeholder if not present in HTML
+  ultFill: null,
   ultBtn: null
 };
 
+function logLine(text){
+  if(!el.roundLog) return;
+  const line = document.createElement('div');
+  line.textContent = text;
+  el.roundLog.prepend(line);
+
+  // prevent infinite memory use
+  while(el.roundLog.children.length > 50){
+    el.roundLog.removeChild(el.roundLog.lastChild);
+  }
+}
+
+
 /* -------------------------
-   Audio (Synth Clean)
+   Core RPS Moves (fix!)
+--------------------------*/
+const moves = ["r", "p", "s"];
+const winsAgainst = {
+  r: "s",
+  p: "r",
+  s: "p"
+};
+
+
+
+/* -------------------------
+   AUDIO: Loud "Impact" Synth (Style C) + Howler on-demand
+   - Synth ALWAYS plays (guaranteed)
+   - Howler will be used if files exist; created on-demand so missing files won't block
 --------------------------*/
 let audioCtx = null;
 function ensureAudio(){
@@ -42,90 +64,204 @@ function unlockAudioOnFirstGesture(){
   const resume = () => { if(audioCtx.state === 'suspended') audioCtx.resume().catch(()=>{}); document.removeEventListener('pointerdown', resume); };
   document.addEventListener('pointerdown', resume, { once:true });
 }
+
+/* -------------------------
+   Core Game State (MISSING BEFORE)
+--------------------------*/
+let state = {
+  playerHP:100,
+  cpuHP:100,
+  MAX:100,
+
+  history:[],
+  freq:{r:0,p:0,s:0},
+  ngram:{},
+  recent:[],
+
+  weights:{freq:1, ngram:2, recent:1, markov:1},
+
+  playerSpecs:3,
+  cpuSpecs:3,
+
+  streak: parseInt(localStorage.getItem('rps_streak')||'0',10) || 0,
+  combo:0,
+  ult:0,
+
+  inputIntervals:[],
+  lastInputTime:0
+};
+
+/* -------------------------
+   Utility: Clamp (fix!)
+--------------------------*/
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+
 unlockAudioOnFirstGesture();
 
-function playTone({freq=440, type='sine', dur=0.08, vol=0.06, attack=0.005}){
+/* --- Loud impact synth voice (style C) --- */
+/* Basic ADSR envelope + noise burst for punchy thud */
+function synthImpact({freq=120, type='sawtooth', dur=0.16, gain=0.12, attack=0.005, decay=0.06, release=0.12, noiseVol=0.06, detune=0}) {
   if(!audioCtx){ ensureAudio(); if(!audioCtx) return; }
-  const o = audioCtx.createOscillator();
-  const g = audioCtx.createGain();
-  o.type = type;
-  o.frequency.value = freq;
-  g.gain.value = 0.0001;
-  o.connect(g); g.connect(audioCtx.destination);
   const now = audioCtx.currentTime;
-  g.gain.cancelScheduledValues(now);
+  // main oscillator (low)
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  if(detune) osc.detune.value = detune;
   g.gain.setValueAtTime(0.0001, now);
-  g.gain.linearRampToValueAtTime(vol, now + attack);
-  g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-  o.start(now);
-  setTimeout(()=>{ try{ o.stop(); } catch(e){} }, (dur+0.05)*1000);
-}
-
-function playNoise({duration=0.08, vol=0.04}){
-  if(!audioCtx){ ensureAudio(); if(!audioCtx) return; }
-  const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+  g.gain.linearRampToValueAtTime(gain, now + attack);
+  g.gain.exponentialRampToValueAtTime(0.001, now + attack + decay);
+  g.gain.linearRampToValueAtTime(0.0001, now + dur + release);
+  osc.connect(g);
+  g.connect(audioCtx.destination);
+  osc.start(now);
+  // short noise for impact
+  const bufferSize = Math.floor(audioCtx.sampleRate * 0.06);
   const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
   const data = buffer.getChannelData(0);
-  for(let i=0;i<bufferSize;i++) data[i] = (Math.random()*2-1);
-  const src = audioCtx.createBufferSource();
-  src.buffer = buffer;
-  const g = audioCtx.createGain();
-  g.gain.value = vol;
-  src.connect(g); g.connect(audioCtx.destination);
-  src.start();
-  setTimeout(()=>{ try{ src.stop(); } catch(e){} }, (duration+0.02)*1000);
+  for(let i=0;i<bufferSize;i++) data[i] = (Math.random()*2-1) * Math.exp(-i/(bufferSize*0.5));
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+  const ng = audioCtx.createGain();
+  ng.gain.setValueAtTime(noiseVol, now);
+  ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+  noise.connect(ng); ng.connect(audioCtx.destination);
+  noise.start(now);
+  // stop nodes
+  setTimeout(()=>{ try{ osc.stop(); noise.stop(); }catch(e){} }, (dur+release+0.06)*1000);
 }
 
-function playSfx(name){
-  ensureAudio();
-  if(!audioCtx) return;
-  switch(name){
-    case 'punch':
-      playNoise({duration:0.08, vol:0.06});
-      playTone({freq:230, type:'sawtooth', dur:0.10, vol:0.06, attack:0.003});
-      break;
-    case 'block':
-      playTone({freq:160, type:'square', dur:0.10, vol:0.05});
-      break;
-    case 'dodge':
-      playTone({freq:520, type:'sine', dur:0.10, vol:0.04});
-      break;
-    case 'player_damage':
-      playTone({freq:180, type:'sawtooth', dur:0.14, vol:0.06});
-      playNoise({duration:0.06, vol:0.03});
-      break;
-    case 'enemy_damage':
-      playTone({freq:720, type:'sawtooth', dur:0.12, vol:0.06});
-      playNoise({duration:0.06, vol:0.03});
-      break;
-    case 'win':
-      playTone({freq:1100, type:'sine', dur:0.28, vol:0.09, attack:0.002});
-      setTimeout(()=>playTone({freq:1400, dur:0.18, vol:0.07}), 120);
-      break;
-    case 'lose':
-      playTone({freq:120, type:'sine', dur:0.42, vol:0.09});
-      break;
-    case 'click':
-      playTone({freq:880, type:'square', dur:0.06, vol:0.05});
-      break;
-    case 'streak_up':
-      playTone({freq:880, type:'sine', dur:0.12, vol:0.07});
-      setTimeout(()=>playTone({freq:980, dur:0.10, vol:0.06}), 90);
-      break;
-    case 'streak_break':
-      playTone({freq:260, type:'sawtooth', dur:0.14, vol:0.07});
-      playNoise({duration:0.06, vol:0.03});
-      break;
-    default:
-      playTone({freq:520, dur:0.06, vol:0.04});
+/* --- Secondary synths for block/damage/woosh/ult --- */
+function synthWoosh({freqStart=1200, freqEnd=300, dur=0.32, gain=0.06}) {
+  if(!audioCtx){ ensureAudio(); if(!audioCtx) return; }
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freqStart, now);
+  osc.frequency.linearRampToValueAtTime(freqEnd, now + dur);
+  g.gain.setValueAtTime(gain, now);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  osc.connect(g); g.connect(audioCtx.destination);
+  osc.start(now);
+  setTimeout(()=>{ try{ osc.stop(); }catch(e){} }, (dur+0.02)*1000);
+}
+
+function synthHitHigh({freq=800, dur=0.12, gain=0.08}) {
+  if(!audioCtx){ ensureAudio(); if(!audioCtx) return; }
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(freq, now);
+  g.gain.setValueAtTime(gain, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(now);
+  setTimeout(()=>{ try{ o.stop(); }catch(e){} }, (dur+0.02)*1000);
+}
+
+function synthStreakUp(){ synthHitHigh({freq:1100, dur:0.14, gain:0.09}); setTimeout(()=>synthHitHigh({freq:1300, dur:0.10, gain:0.07}), 90); }
+function synthStreakBreak(){ synthWoosh({freqStart:700, freqEnd:300, dur:0.18, gain:0.06}); synthHitHigh({freq:240, dur:0.12, gain:0.08}); }
+
+/* --- Howler on-demand cache (won't block synth) --- */
+const howlCache = {};
+function tryPlayHowl(name){
+  if(typeof Howl === 'undefined') return;
+  const path = `sounds/${name}.wav`;
+  const cache = howlCache[name];
+  if(cache === false) return; // previously failed to load
+  if(cache && cache.play) { try{ cache.play(); }catch(e){}; return; }
+  // create and attempt load; if fails mark false
+  try {
+    const h = new Howl({
+      src: [path],
+      volume: 0.9,
+      onloaderror: function(){ howlCache[name] = false; },
+      onplayerror: function(){ /* ignore */ }
+    });
+    howlCache[name] = h;
+    // try play when loaded (or immediate if cached)
+    h.once('load', ()=>{ try{ h.play(); }catch(e){} });
+    // Also attempt immediate play (if very fast)
+    setTimeout(()=>{ try{ if(h.state && h.state() === 'loaded') h.play(); }catch(e){} }, 200);
+  } catch(e) {
+    howlCache[name] = false;
   }
 }
 
+/* --- Unified playSfx: synth-first (loud), then optional Howl if file exists --- */
+function playSfx(name){
+  if(!name) return;
+  try{ ensureAudio(); }catch(e){}
+  // loud, realistic mapping (style C)
+  switch(name){
+    case 'punch':
+      // deep punch + small high click
+      synthImpact({freq:110, type:'sawtooth', dur:0.18, gain:0.14, attack:0.004, decay:0.06, release:0.14, noiseVol:0.08});
+      setTimeout(()=>synthHitHigh({freq:900, dur:0.06, gain:0.06}), 18);
+      break;
+    case 'block':
+      synthHitHigh({freq:200, dur:0.18, gain:0.12});
+      synthWoosh({freqStart:700, freqEnd:320, dur:0.18, gain:0.06});
+      break;
+    case 'dodge':
+      synthWoosh({freqStart:1400, freqEnd:700, dur:0.12, gain:0.06});
+      break;
+    case 'player_damage':
+      synthImpact({freq:160, type:'sawtooth', dur:0.14, gain:0.12, attack:0.004, decay:0.06, release:0.12, noiseVol:0.06});
+      synthWoosh({freqStart:900, freqEnd:400, dur:0.14, gain:0.05});
+      break;
+    case 'enemy_damage':
+      synthImpact({freq:220, type:'sawtooth', dur:0.14, gain:0.12, attack:0.003, decay:0.05, release:0.12, noiseVol:0.06});
+      break;
+    case 'win':
+      synthHitHigh({freq:880, dur:0.28, gain:0.14}); setTimeout(()=>synthHitHigh({freq:1100, dur:0.18, gain:0.12}), 120);
+      break;
+    case 'lose':
+      synthImpact({freq:80, type:'sine', dur:0.42, gain:0.16, attack:0.006, decay:0.06, release:0.18, noiseVol:0.06});
+      break;
+    case 'click':
+      synthHitHigh({freq:760, dur:0.06, gain:0.06});
+      break;
+    case 'streak_up':
+      synthStreakUp();
+      break;
+    case 'streak_break':
+      synthStreakBreak();
+      break;
+    default:
+      synthHitHigh({freq:520, dur:0.06, gain:0.05});
+  }
+  // Attempt Howler playback too (if file exists and loads) — non-blocking
+  tryPlayHowl(name);
+}
+
 /* -------------------------
-   VFX Particles - Enhanced Lite
+   PIXI Particle VFX (use when available) and Canvas fallback
 --------------------------*/
+let pixiApp = null;
+let usingPixi = false;
+try {
+  if(typeof PIXI !== 'undefined'){
+    pixiApp = new PIXI.Application({ resizeTo: window, transparent: true, antialias: true });
+    pixiApp.view.style.position = 'absolute';
+    pixiApp.view.style.left = '0';
+    pixiApp.view.style.top = '0';
+    pixiApp.view.style.pointerEvents = 'none';
+    pixiApp.view.style.zIndex = '998';
+    document.body.appendChild(pixiApp.view);
+    usingPixi = true;
+  }
+} catch(e){ pixiApp = null; usingPixi = false; }
+
+/* Canvas fallback (trimmed & efficient) */
 const canvas = el.vfxCanvas;
-const ctx = canvas ? canvas.getContext('2d') : null;
+const ctx = (canvas && !usingPixi) ? canvas.getContext('2d') : null;
 let particles = [];
 let perf = { frameTimes:[], last: performance.now(), fps:60, drop:0, enable:true };
 function resizeCanvas(){
@@ -137,109 +273,94 @@ function resizeCanvas(){
   canvas.style.height = '100%';
   ctx.setTransform(dpr,0,0,dpr,0,0);
 }
-window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
+if(!usingPixi && canvas){ window.addEventListener('resize', resizeCanvas); resizeCanvas(); }
 
-function spawnBurst(x,y,color,count=28,speed=10){
-  if(!ctx || !perf.enable) return;
-  count = Math.min(count, 60);
-  for(let i=0;i<count;i++){
-    particles.push({
-      x, y,
-      vx: (Math.random()*2-1)*speed,
-      vy: (Math.random()*-(Math.random()*speed*0.8)+Math.random()*speed*0.2),
-      life: 50 + Math.random()*40,
-      size: 2 + Math.random()*4,
-      clr: color,
-      friction: 0.97
-    });
+function pixiBurst(x,y,colorHex=0xffffff,count=40,speed=10){
+  if(usingPixi && pixiApp){
+    const stage = pixiApp.stage;
+
+    for(let i=0;i<count;i++){
+      const g = new PIXI.Graphics();
+      g.beginFill(colorHex);
+      g.drawCircle(0,0,Math.random()*4+1);
+      g.endFill();
+      g.x = x; 
+      g.y = y;
+      stage.addChild(g);
+
+      const angle = Math.random()*Math.PI*2;
+      const sp = (Math.random()*0.7 + 0.3) * speed;
+
+      gsap.to(g, {
+        x: x + Math.cos(angle)*sp*18,
+        y: y + Math.sin(angle)*sp*18 + (Math.random()*6-3),
+        alpha: 0,
+        duration: 0.7 + Math.random()*0.18,
+        ease: "power2.out",
+        onComplete: ()=> { 
+          try{ stage.removeChild(g); g.destroy(); }catch(e){} 
+        }
+      });
+    }
+    return;
   }
+
+  // fallback (now works)
+  spawnBurstInternal(
+    x,
+    y,
+    '#'+colorHex.toString(16).padStart(6,'0'),
+    count,
+    speed
+  );
 }
 
-function loopParticles(){
-  if(!ctx) return;
-  const t = performance.now();
-  const dt = t - perf.last;
-  perf.frameTimes.push(dt);
-  if(perf.frameTimes.length>60) perf.frameTimes.shift();
-  perf.last = t;
-  const avg = perf.frameTimes.reduce((a,b)=>a+b,0)/perf.frameTimes.length;
-  perf.fps = avg ? Math.round(1000/avg) : 60;
-  if(perf.fps < 30) perf.drop++;
-  if(perf.fps > 45 && perf.drop>0) perf.drop--;
-  perf.enable = perf.drop < 2;
-
-  ctx.clearRect(0,0,canvas.width,canvas.height);
-  for(const p of particles){
-    p.vy += 0.35;
-    p.vx *= p.friction; p.vy *= p.friction;
-    p.x += p.vx; p.y += p.vy;
-    p.life--;
-    ctx.globalAlpha = Math.max(0, p.life/90);
-    ctx.fillStyle = p.clr;
-    ctx.beginPath();
-    ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
-    ctx.fill();
-  }
-  particles = particles.filter(p=>p.life>0);
-  requestAnimationFrame(loopParticles);
-}
-requestAnimationFrame(loopParticles);
 
 /* -------------------------
-   Game state & AI
+   UI update + specs + colors (GSAP animated)
 --------------------------*/
-const moves = ['r','p','s'];
-const winsAgainst = { r:'s', p:'r', s:'p' };
-
-let state = {
-  playerHP:100, cpuHP:100, MAX:100,
-  history:[], freq:{r:0,p:0,s:0}, ngram:{}, recent:[],
-  weights:{freq:1, ngram:2, recent:1, markov:1},
-  playerSpecs:3, cpuSpecs:3,
-  streak: parseInt(localStorage.getItem('rps_streak')||'0',10) || 0,
-  combo:0, ult:0,
-  inputIntervals:[], lastInputTime:0
-};
-
-const DIFFICULTY = {
-  easy:{ explore:0.65, smartMul:0.65, adaptRate:0.6 },
-  normal:{ explore:0.25, smartMul:1.0, adaptRate:1.0 },
-  hard:{ explore:0.08, smartMul:2.5, adaptRate:1.8 }
-};
-function getDiffCfg(){ const k = el.mode?.value || 'normal'; return DIFFICULTY[k] || DIFFICULTY.normal; }
-
-/* -------------------------
-   UI helpers
---------------------------*/
-function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
-function logLine(m){ const t=new Date().toLocaleTimeString(); if(el.roundLog) el.roundLog.textContent = `[${t}] ${m}\n` + el.roundLog.textContent; }
 function updateUI(){
   state.playerHP = clamp(Math.round(state.playerHP),0,state.MAX);
   state.cpuHP = clamp(Math.round(state.cpuHP),0,state.MAX);
-  if(el.playerHPbar) el.playerHPbar.style.width = (state.playerHP/state.MAX*100)+'%';
-  if(el.cpuHPbar) el.cpuHPbar.style.width = (state.cpuHP/state.MAX*100)+'%';
+  const playerPct = (state.playerHP/state.MAX*100);
+  const cpuPct = (state.cpuHP/state.MAX*100);
+
+  // Use GSAP if available, else set directly
+  try{
+    if(typeof gsap !== 'undefined'){
+      gsap.to(el.playerHPbar, { width: playerPct + "%", duration: 0.42, ease: "power2.out" });
+      gsap.to(el.cpuHPbar, { width: cpuPct + "%", duration: 0.42, ease: "power2.out" });
+    } else {
+      if(el.playerHPbar) el.playerHPbar.style.width = playerPct + "%";
+      if(el.cpuHPbar) el.cpuHPbar.style.width = cpuPct + "%";
+    }
+  }catch(e){
+    if(el.playerHPbar) el.playerHPbar.style.width = playerPct + "%";
+    if(el.cpuHPbar) el.cpuHPbar.style.width = cpuPct + "%";
+  }
+
   if(el.playerHPnum) el.playerHPnum.textContent = state.playerHP;
   if(el.cpuHPnum) el.cpuHPnum.textContent = state.cpuHP;
   if(el.streakNum) el.streakNum.textContent = state.streak;
   renderSpecs();
   if(el.playerHPbar) updateHPColor(el.playerHPbar, state.playerHP);
   if(el.cpuHPbar) updateHPColor(el.cpuHPbar, state.cpuHP);
-  // ult UI if present
   if(el.ultFill) el.ultFill.style.width = clamp(state.ult,0,100) + '%';
 }
+
 function renderSpecs(){
   if(el.specsHost) el.specsHost.innerHTML = `<div class="spec-btn">Player Specials: ${state.playerSpecs}</div>`;
   if(el.playerSpec) el.playerSpec.innerHTML = `<div class="spec-btn">Player Specials: ${state.playerSpecs}</div>`;
   if(el.cpuSpec) el.cpuSpec.innerHTML = `<div class="spec-btn">CPU Specials: ${state.cpuSpecs}</div>`;
 }
-function updateHPColor(barEl, val){ const p = clamp(val/state.MAX,0,1); if(p>0.6) barEl.style.background='linear-gradient(90deg,#39ff8a,#12c2e9)'; else if(p>0.3) barEl.style.background='linear-gradient(90deg,#ffde59,#ff7a2d)'; else barEl.style.background='linear-gradient(90deg,#ff7a7a,#ff4d6d)'; }
+function updateHPColor(barEl, val){ const p = clamp(val/state.MAX,0,1); try{
+  if(p>0.6) barEl.style.background='linear-gradient(90deg,#39ff8a,#12c2e9)';
+  else if(p>0.3) barEl.style.background='linear-gradient(90deg,#ffde59,#ff7a2d)';
+  else barEl.style.background='linear-gradient(90deg,#ff7a7a,#ff4d6d)';
+}catch(e){} }
 
 /* -------------------------
-   Predictions / AI (Peak)
-   - Bayesian smoothing
-   - ngram support threshold
-   - exponential smoothing of combined pred
+   N-gram & prediction logic (kept)
 --------------------------*/
 function updateNgram(){
   state.ngram = {};
@@ -268,7 +389,6 @@ function combinePred(){
   for(let i=0;i<3;i++) raw[i] = a[i]*w.freq + b[i]*w.recent + c[i]*w.ngram + d[i]*w.markov;
   const s = raw.reduce((u,v)=>u+v,0)||1;
   raw = raw.map(x=>x/s);
-  // exponential smoothing to prevent false triggers
   const smoothed = raw.map((v,i)=> smoothing.alpha * v + (1 - smoothing.alpha) * smoothing.last[i]);
   smoothing.last = smoothed;
   const t = smoothed.reduce((u,v)=>u+v,0)||1;
@@ -281,6 +401,22 @@ function sample(w){ let r=Math.random(), s=0; for(let i=0;i<w.length;i++){ s+=w[
 function detectSpam(){ if(state.history.length<6) return null; const tail = state.history.slice(-6); const u = new Set(tail); return u.size===1 ? tail[0] : null; }
 function analyzeTiming(){ if(state.inputIntervals.length<4) return 'normal'; const avg = state.inputIntervals.reduce((a,b)=>a+b,0)/state.inputIntervals.length; if(avg<320) return 'fast'; if(avg>1200) return 'slow'; return 'normal'; }
 
+/* -------------------------
+   Difficulty Config (fix!)
+--------------------------*/
+const DIFFICULTY = {
+  easy:   { explore:0.65, smartMul:0.65, adaptRate:0.6 },
+  normal: { explore:0.25, smartMul:1.0,  adaptRate:1.0 },
+  hard:   { explore:0.08, smartMul:2.5,  adaptRate:1.8 }
+};
+
+function getDiffCfg(){
+  const key = el.mode?.value || "normal";
+  return DIFFICULTY[key] || DIFFICULTY.normal;
+}
+
+
+/* AI pickers (kept pretty much) */
 function aiPick(){
   const cfg = getDiffCfg();
   if(Math.random() < cfg.explore) return moves[Math.floor(Math.random()*3)];
@@ -327,10 +463,38 @@ function applySpecial(sp, side){
 }
 
 /* -------------------------
-   Round resolution
+   Round resolution & animations
 --------------------------*/
 state.playerStun = false; state.cpuStun = false;
+
 function floatText(t,x,y,c){
+  // Use anime.js if present, else fallback to the previous manual animation
+  try{
+    if(typeof anime !== 'undefined'){
+      const d = document.createElement('div');
+      d.className = 'float-text';
+      d.style.position = 'fixed';
+      d.style.left = x + 'px';
+      d.style.top = y + 'px';
+      d.style.color = c;
+      d.style.fontWeight = '800';
+      d.style.fontSize = '18px';
+      d.style.pointerEvents = 'none';
+      d.style.zIndex = 9999;
+      d.textContent = t;
+      document.body.appendChild(d);
+      anime({
+        targets: d,
+        translateY: -60,
+        opacity: [1,0],
+        duration: 900,
+        easing: 'easeOutExpo',
+        complete: ()=> d.remove()
+      });
+      return;
+    }
+  }catch(e){}
+  // fallback:
   const d = document.createElement('div');
   d.style.position='fixed'; d.style.left = x + 'px'; d.style.top = y + 'px';
   d.style.color = c; d.style.fontWeight='800'; d.style.fontSize='18px'; d.style.pointerEvents='none';
@@ -342,20 +506,20 @@ function floatText(t,x,y,c){
 
 function resolveRound(player, cpu){
   const spP = pickSpecial('player');
-  if(spP && state.playerSpecs>0){ state.playerSpecs--; applySpecial(spP,'cpu'); spawnBurst(window.innerWidth/2, window.innerHeight/2,'#7efc9f',56,18); updateUI(); return { txt:'Player SPECIAL: '+spP.name, type:'player-special' }; }
+  if(spP && state.playerSpecs>0){ state.playerSpecs--; applySpecial(spP,'cpu'); pixiBurst(window.innerWidth/2, window.innerHeight/2, 0x7efc9f,56,18); updateUI(); return { txt:'Player SPECIAL: '+spP.name, type:'player-special' }; }
   const spC = pickSpecial('cpu');
-  if(spC && state.cpuSpecs>0){ state.cpuSpecs--; applySpecial(spC,'player'); spawnBurst(window.innerWidth/2, window.innerHeight/2,'#ff9393',56,18); updateUI(); return { txt:'CPU SPECIAL: '+spC.name, type:'cpu-special' }; }
+  if(spC && state.cpuSpecs>0){ state.cpuSpecs--; applySpecial(spC,'player'); pixiBurst(window.innerWidth/2, window.innerHeight/2, 0xff9393,56,18); updateUI(); return { txt:'CPU SPECIAL: '+spC.name, type:'cpu-special' }; }
 
-  if(player === cpu){ spawnBurst(window.innerWidth/2, window.innerHeight/2,'#cfeee0',20,8); playSfx('click'); return { txt:'Draw', type:'draw' }; }
+  if(player === cpu){ pixiBurst(window.innerWidth/2, window.innerHeight/2, 0xcfeee0,20,8); playSfx('click'); return { txt:'Draw', type:'draw' }; }
 
   const win = (player==='r'&&cpu==='s') || (player==='p'&&cpu==='r') || (player==='s'&&cpu==='p');
   if(win){
     let dmg = 20 + Math.min(30, Math.floor(state.combo * 2));
-    state.cpuHP -= dmg; playSfx('enemy_damage'); floatText('-'+dmg, window.innerWidth/2, window.innerHeight/2, '#7efc9f'); spawnBurst(window.innerWidth/2, window.innerHeight/2,'#7efc9f',40,14);
+    state.cpuHP -= dmg; playSfx('enemy_damage'); floatText('-'+dmg, window.innerWidth/2, window.innerHeight/2, '#7efc9f'); pixiBurst(window.innerWidth/2, window.innerHeight/2, 0x7efc9f,40,14);
     return { txt:'You WIN — CPU -'+dmg, type:'win' };
   }
   let dmg = 20;
-  state.playerHP -= dmg; playSfx('player_damage'); floatText('-'+dmg, window.innerWidth/2, window.innerHeight/2, '#ff7a7a'); spawnBurst(window.innerWidth/2, window.innerHeight/2,'#ff9393',40,14);
+  state.playerHP -= dmg; playSfx('player_damage'); floatText('-'+dmg, window.innerWidth/2, window.innerHeight/2, '#ff7a7a'); pixiBurst(window.innerWidth/2, window.innerHeight/2, 0xff9393,40,14);
   return { txt:'You LOSE — -'+dmg+' HP', type:'lose' };
 }
 
@@ -435,13 +599,6 @@ function playRound(move){
 }
 
 /* -------------------------
-   AI helper used earlier
---------------------------*/
-function getDiffCfg(){ return DIFFICULTY[el.mode?.value] || DIFFICULTY.normal; }
-
-/* aiSmart uses timing/spam detection - kept above */
-
-/* -------------------------
    End / Reset
 --------------------------*/
 function floatEnd(text){ if(el.endText) el.endText.textContent = text; if(el.endBox) el.endBox.style.display = 'flex'; setTimeout(()=>{ if(el.endBox) el.endBox.style.display='none'; resetGame(); }, 1600); }
@@ -451,7 +608,7 @@ function resetGame(){
 }
 
 /* -------------------------
-   Binds
+   Binds (UI events)
 --------------------------*/
 document.querySelectorAll('.move').forEach(btn => { btn.addEventListener('click', ()=> playRound(btn.dataset.m)); });
 if(el.reset) el.reset.addEventListener('click', ()=> { playSfx('click'); resetGame(); });
@@ -459,7 +616,6 @@ if(el.mode) el.mode.addEventListener('change', ()=> { localStorage.setItem('rps_
 
 /* enable ult if present */
 (function initUlt(){
-  // if HTML doesn't have ult elements, skip
   el.ultFill = document.getElementById('ultFill');
   el.ultBtn = document.getElementById('ultBtn');
   if(el.ultBtn){
@@ -467,7 +623,7 @@ if(el.mode) el.mode.addEventListener('change', ()=> { localStorage.setItem('rps_
       if(state.ult >= 100){
         state.ult = 0;
         state.cpuHP -= 50;
-        spawnBurst(window.innerWidth/2, window.innerHeight/2, '#ffd86b', 140, 24);
+        pixiBurst(window.innerWidth/2, window.innerHeight/2, 0xffd86b, 140, 24);
         playSfx('win'); updateUI(); logLine('ULTIMATE USED — CPU -50');
         if(state.cpuHP <= 0) showEnd('YOU WIN');
       }
@@ -488,18 +644,24 @@ document.querySelectorAll('.move').forEach(b=> b.addEventListener('pointerdown',
 /* prevent accidental nav */
 window.addEventListener('beforeunload', (e)=>{ if(state.history.length>0){ e.preventDefault(); e.returnValue='Game in progress — stay?'; } });
 
-/* small alias for spawnBurst (used above) */
-function spawnBurst(x,y,color,count,speed){ spawnBurstInternal(x,y,color,count,speed); }
-// create internal function that actual spawns (so we don't shadow)
-function spawnBurstInternal(x,y,color,count=28,speed=10){
-  if(!ctx) return;
+/* End of merged file */
+/* -------------------------
+   Canvas Particle Fallback — REQUIRED
+--------------------------*/
+function spawnBurstInternal(x, y, colorStr, count = 28, speed = 10) {
+  if (!ctx) return;
+
   count = Math.min(count, 120);
-  for(let i=0;i<count;i++){
-    particles.push({ x,y, vx:(Math.random()*2-1)*speed, vy:(-Math.random()*speed*0.9), life:50 + Math.random()*40, size:2 + Math.random()*5, clr: color, friction:0.985 });
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x,
+      y,
+      vx: (Math.random() * 2 - 1) * speed,
+      vy: (-Math.random() * speed * 0.9),
+      life: 50 + Math.random() * 40,
+      size: 2 + Math.random() * 5,
+      clr: colorStr || "#ffffff",
+      friction: 0.985
+    });
   }
 }
-
-/* Ensure functions exist (some older variables) */
-function logLineSafe(m){ try{ logLine(m); }catch(e){ console.log(m); } }
-
-/* End of combined file */
